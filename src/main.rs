@@ -2,6 +2,8 @@
 mod browser;
 mod library;
 mod soloist;
+#[cfg(windows)]
+mod tray;
 #[path = "../ui/window.rs"]
 mod window;
 use serde_json::{Value, json};
@@ -46,6 +48,7 @@ impl State {
         self.now = Default::default();
         ui.set_online(false);
         ui.set_running(false);
+        ui.set_attached(false);
         self.clear(ui);
     }
     fn send(&self, mut v: Value) {
@@ -82,7 +85,25 @@ impl State {
                     ui.set_note(e.into())
                 }
             }
-            "launch" => {
+            "attach" => {
+                if self.session.is_some() {
+                    return;
+                }
+                if let Some(stream) = soloist::existing(&home().join("soloist")) {
+                    self.session = Some(soloist::Session::attach(stream));
+                    ui.set_running(true);
+                    ui.set_attached(true);
+                    ui.set_status("Connecting to the running player…".into());
+                }
+            }
+            "launch" | "tray" => {
+                if self.session.is_some() || ui.get_starting() {
+                    return;
+                }
+                if soloist::existing(&home().join("soloist")).is_some() {
+                    self.action(ui, "attach");
+                    return;
+                }
                 if !self.exe.is_file() || ui.get_key().trim().is_empty() {
                     ui.set_note(
                         "Choose Spotify’s Soloist executable and enter your personal API key."
@@ -93,6 +114,26 @@ impl State {
                 self.stop(ui);
                 let key = ui.get_key().trim().to_owned();
                 ui.set_key("".into());
+                #[cfg(windows)]
+                if cmd == "tray" {
+                    ui.set_starting(true);
+                    ui.set_note("Starting Soloist in the Windows tray…".into());
+                    let weak = ui.as_weak();
+                    let exe = self.exe.clone();
+                    std::thread::spawn(move || {
+                        let result = tray::launch(exe, key);
+                        let _ = weak.upgrade_in_event_loop(move |app| {
+                            app.set_starting(false);
+                            match result {
+                                Err(e) => app.set_note(e.into()),
+                                Ok(()) => {
+                                    let _ = slint::quit_event_loop();
+                                }
+                            }
+                        });
+                    });
+                    return;
+                }
                 ui.set_status("Starting Soloist…".into());
                 ui.set_running(true);
                 self.session = Some(soloist::Session::new(
@@ -155,8 +196,10 @@ impl State {
                 }
                 ui.set_online(self.now.online);
                 ui.set_status(
-                    if self.now.online {
-                        "Connected to Spotify"
+                    if self.now.online && self.now.active {
+                        "Veloce is the active device"
+                    } else if self.now.online {
+                        "Select Veloce in Spotify Connect"
                     } else {
                         "Ready to pair"
                     }
@@ -227,6 +270,14 @@ fn pick_soloist() -> Option<String> {
 }
 fn main() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
+    if let Some(mode) = std::env::args()
+        .nth(1)
+        .filter(|s| matches!(s.as_str(), "--tray-worker" | "--tray" | "--tray-check"))
+    {
+        tray::dispatch(&mode);
+        return Ok(());
+    }
+    #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--choose-player")) {
         use std::io::Write;
         if let Some(path) = tinyfiledialogs::open_file_dialog("Choose Spotify Soloist", "", None) {
@@ -235,6 +286,7 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     let ui = App::new()?;
+    ui.set_has_tray(cfg!(windows));
     let browser = RefCell::new(browser::Browser::default());
     let weak = ui.as_weak();
     ui.on_browse(move |action| {
@@ -275,6 +327,8 @@ fn main() -> Result<(), slint::PlatformError> {
             state.borrow().adjust(&app, seek, f);
         }
     });
+    #[cfg(not(feature = "smoke"))]
+    ui.invoke_action("attach".into());
     #[cfg(feature = "smoke")]
     {
         let base = match std::env::args().nth(1).as_deref() {

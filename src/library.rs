@@ -6,6 +6,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -61,7 +62,7 @@ fn callback(line: &str, state: &str) -> Option<Result<String>> {
             .ok_or("Spotify sign-in was cancelled."),
     )
 }
-fn authorize(id: &str) -> Result<Value> {
+fn authorize(id: &str, cancelled: &AtomicBool) -> Result<Value> {
     if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Enter the 32-character Web API client ID from Spotify’s dashboard.");
     }
@@ -82,8 +83,22 @@ fn authorize(id: &str) -> Result<Value> {
         ("code_challenge", &challenge(&verifier)),
     ]);
     open_browser(&format!("https://accounts.spotify.com/authorize?{query}"))?;
+    let code = receive_code(&listener, &state, cancelled)?;
+    exchange(&[
+        ("grant_type", "authorization_code"),
+        ("client_id", id),
+        ("redirect_uri", REDIRECT),
+        ("code_verifier", &verifier),
+        ("code", &code),
+    ])
+}
+
+fn receive_code(listener: &TcpListener, state: &str, cancelled: &AtomicBool) -> Result<String> {
     let start = Instant::now();
     loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Sign-in cancelled.");
+        }
         if start.elapsed() > Duration::from_secs(180) {
             return Err("Sign-in timed out. Try again.");
         }
@@ -100,20 +115,13 @@ fn authorize(id: &str) -> Result<Value> {
         {
             continue;
         }
-        let Some(result) = callback(&line, &state) else {
+        let Some(result) = callback(&line, state) else {
             let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
             continue;
         };
         let _=stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nReturn to Veloce to see the sign-in result. You can close this tab.");
         drop(stream);
-        let code = result?;
-        return exchange(&[
-            ("grant_type", "authorization_code"),
-            ("client_id", id),
-            ("redirect_uri", REDIRECT),
-            ("code_verifier", &verifier),
-            ("code", &code),
-        ]);
+        return result;
     }
 }
 
@@ -223,9 +231,9 @@ impl Account {
         );
         Ok(())
     }
-    pub fn login(&mut self, id: &str) -> Result<()> {
+    pub fn login(&mut self, id: &str, cancelled: &AtomicBool) -> Result<()> {
         let id = id.trim();
-        let auth = authorize(id)?;
+        let auth = authorize(id, cancelled)?;
         *self = Self::default();
         self.install(auth)?;
         self.id = id.into();
@@ -360,6 +368,30 @@ impl View {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn browser_callback_over_loopback() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = thread::spawn(move || {
+            for (state, expected) in [("other", "400"), ("correct", "200")] {
+                let mut socket = std::net::TcpStream::connect(address).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                write!(socket,"GET /callback?state={state}&code=test%2Bcode HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+                let mut response = String::new();
+                BufReader::new(socket).read_line(&mut response).unwrap();
+                assert!(response.contains(expected));
+            }
+        });
+        assert_eq!(
+            receive_code(&listener, "correct", &AtomicBool::new(false)).unwrap(),
+            "test+code"
+        );
+        client.join().unwrap();
+        assert!(receive_code(&listener, "correct", &AtomicBool::new(true)).is_err());
+    }
     #[test]
     fn pkce_rfc7636() {
         assert_eq!(

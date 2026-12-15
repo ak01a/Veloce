@@ -66,6 +66,9 @@ export component App inherits Window {
     in property <string> status: "Not connected";
     in property <bool> online;
     in property <bool> running;
+    in property <bool> attached;
+    in property <bool> starting;
+    in property <bool> has-tray;
     in property <string> binary;
     in-out property <string> key;
     in-out property <string> uri;
@@ -98,11 +101,11 @@ export component App inherits Window {
             if root.library && !root.signed-in: VerticalLayout { x: 36px; y: 83px; height: parent.height - 132px; width: parent.width - 72px; spacing: 15px; alignment: center;
                 Text { text: "Connect your library"; color: white; font-size: 25px; font-weight: 600; }
                 Text { text: "Use a Spotify Web API app with this redirect URI. Your client ID is separate from your Soloist key."; color: #b8bfc2; wrap: word-wrap; }
-                Text { text: "http://127.0.0.1:43871/callback"; color: #b9ef64; }
+                TextInput { text: "http://127.0.0.1:43871/callback"; color: #b9ef64; read-only: true; single-line: true; height: 23px; }
                 HorizontalLayout { height: 40px; spacing: 9px;
                     Action { width: 156px; label: "Open dashboard"; tapped => {root.action("dashboard");} }
                     Field { horizontal-stretch: 1; hint: "Web API client ID"; value <=> root.client; submit => {root.browse("login");} }
-                    Action { width: 112px; label: "Sign in"; primary: true; tapped => {root.browse("login");} }
+                    Action { width: 112px; label: root.busy ? "Cancel" : "Sign in"; primary: !root.busy; tapped => {root.browse(root.busy ? "cancel" : "login");} }
                 }
                 Text { text: root.message; color: #e2cc99; wrap: word-wrap; }
             }
@@ -144,19 +147,21 @@ export component App inherits Window {
                     }
                     HorizontalLayout { height: 40px; spacing: 12px;
                         Field { horizontal-stretch: 1; hint: "3    Personal Soloist API key"; value <=> root.key; secret: true; submit => {root.action("launch");} }
-                        Action { width: 150px; label: "Start Soloist"; primary: true; tapped => {root.action("launch");} }
+                        if root.has-tray: Action { width: 126px; label: root.starting ? "Starting…" : "Start in tray"; tapped => {root.action("tray");} }
+                        Action { width: 134px; label: "Start Soloist"; primary: true; tapped => {root.action("launch");} }
                     }
                     Text { text: "Key used for this session only. It can be visible to local process inspectors."; color: #a0a3ab; wrap: word-wrap; font-size: 12px; }
+                    if root.has-tray: Text { text: "Tray mode closes this window. Reopen Veloce to browse music while playback continues."; color: #a0a3ab; wrap: word-wrap; font-size: 12px; }
                 }
             }
             if !root.library && root.running: VerticalLayout { x: 36px; width: parent.width - 72px; spacing: 16px; alignment: center;
                 Text { text: root.status; color: #b9ef64; font-size: 22px; font-weight: 600; wrap: word-wrap; }
-                Text { text: "In Spotify, select Veloce from the device list. You can also paste a Spotify track, album or playlist link here after pairing."; color: #bec2ca; wrap: word-wrap; }
+                Text { text: root.attached ? "Using the running Soloist player. Closing this window leaves playback running." : "In Spotify, select Veloce from the device list. You can also paste a Spotify track, album or playlist link here after pairing."; color: #bec2ca; wrap: word-wrap; }
                 HorizontalLayout { height: 40px; spacing: 10px;
                     Field { hint: "Spotify link or URI"; value <=> root.uri; submit => {root.action("uri");} }
                     Action { label: "Play"; width: 96px; primary: true; tapped => {root.action("uri");} }
                 }
-                Action { width: 143px; label: "Stop Soloist"; tapped => {root.action("stop");} }
+                Action { width: 143px; label: root.attached ? "Disconnect" : "Stop Soloist"; tapped => {root.action("stop");} }
             }
             Text { x: 36px; y: parent.height - 43px; width: parent.width - 72px; height: 38px; wrap: word-wrap; text: root.note; color: #e2cc99; font-size: 13px; }
         }

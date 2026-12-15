@@ -4186,7 +4186,7 @@ dependencies = [
 
 [[package]]
 name = "veloce"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "base64",
  "directories",
@@ -4197,6 +4197,7 @@ dependencies = [
  "tinyfiledialogs",
  "tungstenite",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

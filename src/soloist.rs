@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use std::{
     fs, io,
-    net::TcpStream,
-    path::PathBuf,
+    net::{Ipv4Addr, TcpStream},
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -39,6 +39,7 @@ pub fn uri(input: &str) -> Option<String> {
 #[derive(Default)]
 pub struct Now {
     pub online: bool,
+    pub active: bool,
     pub playing: bool,
     pub name: String,
     pub artist: String,
@@ -61,9 +62,12 @@ impl Now {
                     "Soloist declined the command. Check pairing and playback availability.".into(),
                 )
             }
-            "playback_state" | "track_changed" | "playback_changed" | "position_sync"
-            | "volume_changed" => {}
+            "playback_state" | "device_changed" | "track_changed" | "playback_changed"
+            | "position_sync" | "volume_changed" => {}
             _ => return,
+        }
+        if let Some(active) = v["is_active"].as_bool() {
+            self.active = active;
         }
         if let Some(s) = v["status"].as_str() {
             self.playing = s == "playing";
@@ -108,6 +112,21 @@ impl Drop for Owned {
 }
 
 impl Session {
+    /// An attached session owns only its socket. Disconnecting never stops audio.
+    pub fn attach(stream: TcpStream) -> Self {
+        let (send, rx) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            if let Err(reason) = control(stream, rx, &tx) {
+                let _ = tx.send(json!({"failure":reason}));
+            }
+        });
+        Self {
+            send,
+            events,
+            worker: Some(worker),
+        }
+    }
     pub fn new(exe: PathBuf, key: String, dir: PathBuf) -> Self {
         let (send, rx) = mpsc::channel();
         let (tx, events) = mpsc::channel();
@@ -124,6 +143,23 @@ impl Session {
     }
 }
 
+pub fn existing(dir: &Path) -> Option<TcpStream> {
+    // Never follow the contents of ws.addr to an external interface.
+    if fs::read_to_string(dir.join("ws.addr")).ok()?.trim() != "127.0.0.1" {
+        return None;
+    }
+    let port = fs::read_to_string(dir.join("ws.port"))
+        .ok()?
+        .trim()
+        .parse::<u16>()
+        .ok()?;
+    TcpStream::connect_timeout(
+        &(Ipv4Addr::LOCALHOST, port).into(),
+        Duration::from_millis(150),
+    )
+    .ok()
+}
+
 fn run(
     exe: PathBuf,
     key: String,
@@ -132,6 +168,18 @@ fn run(
     tx: &Sender<Value>,
 ) -> Result<(), &'static str> {
     fs::create_dir_all(&dir).map_err(|_| "Cannot create Soloist data directory.")?;
+    let owner = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("veloce.lock"))
+        .map_err(|_| "Cannot open the playback lock.")?;
+    owner
+        .try_lock()
+        .map_err(|_| "Veloce is already starting a player. Reopen the app to connect.")?;
+    if existing(&dir).is_some() {
+        return Err("Soloist is already running. Reopen Veloce to connect.");
+    }
     let port_file = dir.join("ws.port");
     if port_file.exists() {
         fs::remove_file(&port_file).map_err(|_| "Cannot reset Soloist port file.")?;
@@ -202,7 +250,7 @@ fn control(stream: TcpStream, rx: Receiver<Value>, tx: &Sender<Value>) -> Result
     let (mut ws, _) = tungstenite::client(format!("ws://{address}/"), stream)
         .map_err(|_| "Soloist handshake failed.")?;
     ws.get_mut()
-        .set_read_timeout(Some(Duration::from_millis(90)))
+        .set_read_timeout(Some(Duration::from_millis(150)))
         .map_err(|_| "Socket unavailable.")?;
     let _ = tx.send(json!({"type":"ready"}));
     loop {
@@ -292,6 +340,25 @@ mod tests {
         client.join().unwrap().unwrap();
     }
     #[test]
+    fn detached_controller_leaves_receiver_available() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        for _ in 0..2 {
+            let client = Session::attach(TcpStream::connect(addr).unwrap());
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut peer = tungstenite::accept(socket).unwrap();
+            assert_eq!(
+                client.events.recv_timeout(Duration::from_secs(3)).unwrap()["type"],
+                "ready"
+            );
+            drop(client);
+            assert!(peer.read().is_err());
+        }
+    }
+    #[test]
     fn accepts_spotify_links_only() {
         let id = "2JRo0gjbX4GrCqBYdRohoo";
         assert_eq!(
@@ -308,6 +375,15 @@ mod tests {
         );
         assert!(uri(&format!("https://open.spotify.com/track/{id}/extra")).is_none());
         assert!(uri(&format!("https://open.spotify.com.fake/track/{id}")).is_none());
+    }
+    #[test]
+    fn transfer_is_distinct_from_login() {
+        let mut now = Now::default();
+        now.update(&json!({"type":"auth_state","logged_in":true,"is_active":true}));
+        now.update(&json!({"type":"device_changed","is_active":false}));
+        assert!(now.online && !now.active);
+        now.update(&json!({"type":"playback_state","status":"playing","is_active":true}));
+        assert!(now.online && now.active && now.playing);
     }
     #[test]
     fn logout_clears_connection_status() {

@@ -1,10 +1,10 @@
 # Veloce
 
-**v0.1.0-alpha.2 · Windows x64 pre-release**
+**v0.1.0-alpha.3 · Windows x64 pre-release**
 
 A native Rust library browser and controller that runs Spotify Soloist on your computer. Veloce provides the interface and playback controls. Spotify's separate client handles pairing, streaming, and audio output.
 
-[Download the Windows alpha](https://github.com/ak01a/Veloce/releases/tag/v0.1.0-alpha.2) · [Spotify Soloist documentation](https://developer.spotify.com/documentation/soloist)
+[Download the Windows alpha](https://github.com/ak01a/Veloce/releases/tag/v0.1.0-alpha.3) · [Spotify Soloist documentation](https://developer.spotify.com/documentation/soloist)
 
 ![Veloce alpha setup screen](docs/setup.png)
 
@@ -17,12 +17,20 @@ A native Rust library browser and controller that runs Spotify Soloist on your c
 
 Veloce accepts Spotify URIs and standard `open.spotify.com` links, including localized links. The player offers play, pause, skip, seek, and volume controls. Available actions depend on Spotify's current playback state.
 
+## Windows tray mode
+
+For a fresh session, select the official player and enter your Soloist key. Choose **Start in tray** instead of **Start Soloist**. Once the local WebSocket is ready, the window closes and the tray icon remains. Click the icon for play/pause, previous, next, **Open Veloce**, or **Stop Soloist and exit**. The icon may be in the Windows notification overflow.
+
+Reopening Veloce automatically attaches to the local receiver. **Disconnect** closes only that controller connection. The original owner still controls the receiver lifetime. A window started with **Start Soloist** must stay open while it owns playback. To switch from a window-owned session to tray ownership, stop it when convenient, then start a fresh session with **Start in tray**. This avoids silently restarting an active player.
+
+You can also run `Veloce.exe --tray` to add controls to an existing receiver. This mode does not transfer ownership. A signed-in library session stays in the window process and ends when the window exits.
+
 ## Library, search and playlists
 
 **Your library** is optional. It uses Spotify Web API authorization independently of the Soloist key. You can browse without starting playback.
 
 1. In the [Spotify developer dashboard](https://developer.spotify.com/dashboard), create or select a Web API app. Register the exact redirect URI `http://127.0.0.1:43871/callback`.
-2. Open **Your library**, paste the app's client ID (never its secret), then select **Sign in**. Approve read access in Spotify's browser page. Keep Veloce open until it finishes.
+2. Open **Your library**, paste the app's client ID (never its secret), then select **Sign in**. Approve read access in Spotify's browser page. Keep Veloce open until it finishes. Use **Cancel** to stop waiting and retry.
 3. Choose **Liked**, **Albums** or **Playlists**. Select **Open** next to a playlist for its tracks. Use **Search** for tracks, albums and playlists. Select **Play** to send a result to the paired Soloist device.
 4. Use **Sign out** to discard the in-memory Web API session. Soloist pairing remains separate.
 
@@ -44,9 +52,9 @@ In the Spotify desktop app, open **Connect → Veloce → Change quality setting
 
 ## Privacy and lifecycle
 
-The key is entered for each launch. Veloce passes it to Soloist via its command line, which may be visible to other local processes. Do not share your key, process listings, or pairing data. The control socket uses a dynamically assigned loopback port without authentication. Never expose or forward it.
+A new Soloist session requires your key. Attaching to an existing session does not. Veloce passes it to Soloist via its command line, which may be visible to other local processes. Do not share your key, process listings, or pairing data. The control socket uses a dynamically assigned loopback port without authentication. Never expose or forward it.
 
-**Stop Soloist** ends the managed player. Closing Veloce normally also stops it. Soloist may retain pairing data and a disk cache under the Veloce user data directory. The 100 MB cache setting limits disk use, not RAM. Stopping playback does not revoke pairing.
+**Stop Soloist** ends the managed player. Closing the window that started a foreground session also stops it. A tray-owned player continues until you stop it through its tray menu. Soloist may retain pairing data and a disk cache under the Veloce user data directory. The 100 MB cache setting limits disk use, not RAM. Stopping playback does not revoke pairing.
 
 ## Build and test
 

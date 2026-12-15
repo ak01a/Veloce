@@ -3,15 +3,24 @@ use crate::{
     window::{App, Song},
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Default)]
 pub struct Browser {
     account: Arc<Mutex<Account>>,
+    cancel: Arc<AtomicBool>,
     view: View,
 }
 impl Browser {
     pub fn navigate(&mut self, ui: &App, cmd: &str) {
+        if cmd == "cancel" && ui.get_busy() && !ui.get_signed_in() {
+            self.cancel.store(true, Ordering::Relaxed);
+            ui.set_message("Cancelling sign-in…".into());
+            return;
+        }
         if ui.get_busy() {
             return;
         }
@@ -45,6 +54,8 @@ impl Browser {
             }
         }
         let account = self.account.clone();
+        self.cancel = Arc::new(AtomicBool::new(false));
+        let cancel = self.cancel.clone();
         let view = self.view.clone();
         ui.set_section(view.kind.clone().into());
         ui.set_page((view.offset / 10 + 1) as i32);
@@ -62,12 +73,30 @@ impl Browser {
         let weak = ui.as_weak();
         std::thread::spawn(move || {
             let mut account = account.lock().unwrap_or_else(|e| e.into_inner());
-            let result = if login { account.login(&id) } else { Ok(()) };
+            let result = if login {
+                account.login(&id, &cancel)
+            } else {
+                Ok(())
+            };
             let connected = result.is_ok();
-            let response = result.and_then(|_| account.fetch(&view));
+            let response = result.and_then(|_| {
+                if cancel.load(Ordering::Relaxed) {
+                    Err("Sign-in cancelled.")
+                } else {
+                    account.fetch(&view)
+                }
+            });
+            if cancel.load(Ordering::Relaxed) {
+                *account = Account::default();
+            }
             drop(account);
             let _ = weak.upgrade_in_event_loop(move |app| {
                 app.set_busy(false);
+                if cancel.load(Ordering::Relaxed) {
+                    app.set_signed_in(false);
+                    app.set_message("Sign-in cancelled. You can close the browser tab.".into());
+                    return;
+                }
                 app.set_signed_in(connected);
                 match response {
                     Ok(Page { rows, more }) => {
