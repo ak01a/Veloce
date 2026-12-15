@@ -1,0 +1,8 @@
+/target/
+/.tools/
+/Veloce.exe
+*.log
+.env
+.env.*
+/soloist/
+/soloist.exe

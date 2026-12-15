@@ -1,0 +1,19 @@
+[package]
+name = "veloce"
+version = "0.1.0-alpha.1"
+edition = "2024"
+
+[features]
+smoke = []
+
+[dependencies]
+slint = { version = "=1.14.1", default-features = false, features = ["std","backend-winit","renderer-software","compat-1-2"] }
+serde_json = "1"
+tungstenite = "0.28"
+tinyfiledialogs = { version = "3.9", default-features = false }
+directories = "6"
+
+[profile.release]
+opt-level = 2
+strip = true
+codegen-units = 8
