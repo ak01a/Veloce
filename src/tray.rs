@@ -175,6 +175,9 @@ impl Icon {
                     .replace('&', "&&")
             };
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&name).as_ptr());
+            if !now.quality().is_empty() {
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(now.quality()).as_ptr());
+            }
             AppendMenuW(menu, MF_STRING, 1, w!("Open Veloce"));
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             let flags = if now.online { MF_STRING } else { MF_GRAYED };
@@ -286,6 +289,7 @@ fn run(mode: &str) -> Result<()> {
                     }
                     now.update(&v);
                 }
+                session.formats.update(&mut now);
                 if !ready && started.elapsed() > Duration::from_secs(25) {
                     return Err(ERROR);
                 }

@@ -38,6 +38,8 @@ pub fn uri(input: &str) -> Option<String> {
 
 #[derive(Default)]
 pub struct Now {
+    pub uri: String,
+    pub format: String,
     pub online: bool,
     pub active: bool,
     pub playing: bool,
@@ -49,6 +51,13 @@ pub struct Now {
     pub error: Option<String>,
 }
 impl Now {
+    pub fn quality(&self) -> &str {
+        if self.playing && self.active && self.online {
+            &self.format
+        } else {
+            ""
+        }
+    }
     pub fn update(&mut self, v: &Value) {
         match v["type"].as_str().unwrap_or_default() {
             "auth_state" => {
@@ -72,6 +81,13 @@ impl Now {
         if let Some(s) = v["status"].as_str() {
             self.playing = s == "playing";
         }
+        if v["type"] == "track_changed" || v.get("item").is_some() {
+            let next = v["item"]["uri"].as_str().unwrap_or_default();
+            if next != self.uri || v["type"] == "track_changed" {
+                self.format.clear();
+                self.uri = next.to_owned();
+            }
+        }
         if let Some(item) = v.get("item") {
             let d = &item["decorations"];
             self.name = d["identity"]["name"].as_str().unwrap_or_default().into();
@@ -91,6 +107,7 @@ impl Now {
     }
 }
 pub struct Session {
+    pub formats: crate::quality::Formats,
     pub send: Sender<Value>,
     pub events: Receiver<Value>,
     worker: Option<thread::JoinHandle<()>>,
@@ -122,6 +139,7 @@ impl Session {
             }
         });
         Self {
+            formats: Default::default(),
             send,
             events,
             worker: Some(worker),
@@ -130,12 +148,15 @@ impl Session {
     pub fn new(exe: PathBuf, key: String, dir: PathBuf) -> Self {
         let (send, rx) = mpsc::channel();
         let (tx, events) = mpsc::channel();
+        let formats = crate::quality::Formats::default();
+        let diagnostics = formats.clone();
         let worker = thread::spawn(move || {
-            if let Err(reason) = run(exe, key, dir, rx, &tx) {
+            if let Err(reason) = run(exe, key, dir, rx, &tx, diagnostics) {
                 let _ = tx.send(json!({"failure":reason}));
             }
         });
         Self {
+            formats,
             send,
             events,
             worker: Some(worker),
@@ -166,6 +187,7 @@ fn run(
     dir: PathBuf,
     rx: Receiver<Value>,
     tx: &Sender<Value>,
+    formats: crate::quality::Formats,
 ) -> Result<(), &'static str> {
     fs::create_dir_all(&dir).map_err(|_| "Cannot create Soloist data directory.")?;
     let owner = fs::OpenOptions::new()
@@ -192,6 +214,7 @@ fn run(
     }
     let mut child = Owned(
         cmd.args([
+            "--verbose",
             "--device-name",
             "Veloce",
             "--ws",
@@ -206,12 +229,18 @@ fn run(
         .arg("--api-key")
         .arg(key)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| "Could not open Soloist. Choose the extracted Spotify executable.")?,
     );
     drop(cmd);
+    if let Some(output) = child.0.stdout.take() {
+        formats.watch(output);
+    }
+    if let Some(output) = child.0.stderr.take() {
+        formats.watch(output);
+    }
     let start = Instant::now();
     let stream = loop {
         if let Ok(Value::Null) = rx.try_recv() {

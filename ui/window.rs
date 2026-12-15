@@ -69,6 +69,9 @@ export component App inherits Window {
     in property <bool> attached;
     in property <bool> starting;
     in property <bool> has-tray;
+    in property <bool> saved;
+    in-out property <bool> remember;
+    in property <string> quality;
     in property <string> binary;
     in-out property <string> key;
     in-out property <string> uri;
@@ -98,6 +101,7 @@ export component App inherits Window {
             }
             Text { y: 26px; height: 34px; vertical-alignment: center; x: parent.width - self.width - 36px; text: root.online ? "Soloist connected" : root.running ? "Connecting" : "Soloist offline"; color: root.online ? #b9ef64 : #abb2bd; font-size: 13px; }
             Action { x: 224px; y: 23px; width: 136px; label: root.library ? "Player" : "Your library"; tapped => {root.library = !root.library;} }
+            if root.saved && !root.library && !root.starting: Action { x: 371px; y: 23px; width: 139px; label: "Forget setup"; tapped => {root.action("forget");} }
             if root.library && !root.signed-in: VerticalLayout { x: 36px; y: 83px; height: parent.height - 132px; width: parent.width - 72px; spacing: 15px; alignment: center;
                 Text { text: "Connect your library"; color: white; font-size: 25px; font-weight: 600; }
                 Text { text: "Use a Spotify Web API app with this redirect URI. Your client ID is separate from your Soloist key."; color: #b8bfc2; wrap: word-wrap; }
@@ -150,7 +154,14 @@ export component App inherits Window {
                         if root.has-tray: Action { width: 126px; label: root.starting ? "Starting…" : "Start in tray"; tapped => {root.action("tray");} }
                         Action { width: 134px; label: "Start Soloist"; primary: true; tapped => {root.action("launch");} }
                     }
-                    Text { text: "Key used for this session only. It can be visible to local process inspectors."; color: #a0a3ab; wrap: word-wrap; font-size: 12px; }
+                    if root.has-tray: Rectangle { height: 21px;
+                        Rectangle { x: 1px; width: 17px; height: 17px; border-radius: 4px; border-width: 1px; border-color: root.remember ? #b9ef64 : #89909c; background: root.remember ? #b9ef64 : transparent;
+                            Text { text: root.remember ? "✓" : ""; color: #101114; horizontal-alignment: center; font-weight: 700; }
+                        }
+                        Text { x: 27px; text: "Remember my key on this PC and start Soloist when I open Veloce"; color: #e3e6e9; font-size: 13px; }
+                        TouchArea { mouse-cursor: pointer; clicked => { if !root.starting {root.remember = !root.remember;} } }
+                    }
+                    Text { text: root.remember ? "Windows encrypts saved setup. Local processes may still see the key during playback." : "Key used for this session only. Local processes may see it during playback."; color: #a0a3ab; wrap: word-wrap; font-size: 12px; }
                     if root.has-tray: Text { text: "Tray mode closes this window. Reopen Veloce to browse music while playback continues."; color: #a0a3ab; wrap: word-wrap; font-size: 12px; }
                 }
             }
@@ -183,6 +194,7 @@ export component App inherits Window {
             Bar { fraction: root.progress; move(v) => {root.adjust(true,v);} }
             Text { vertical-alignment: center; text: root.duration; color: #b5b9c0; font-size: 12px; }
         }
+        if root.quality != "": Text { x: parent.width - 207px; y: 12px; width: 181px; horizontal-alignment: right; text: root.quality; font-size: 12px; color: #b9ef64; }
         HorizontalLayout { x: parent.width - 166px; width: 140px; height: 22px; spacing: 11px;
             Image { source: @image-url("speaker.svg"); width: 19px; colorize: #d1d4db; }
             Bar { fraction: root.volume; move(v) => {root.adjust(false,v);} }

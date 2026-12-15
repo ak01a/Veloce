@@ -1,10 +1,10 @@
 # Veloce
 
-**v0.1.0-alpha.3 · Windows x64 pre-release**
+**v0.1.0-alpha.4 · Windows x64 pre-release**
 
 A native Rust library browser and controller that runs Spotify Soloist on your computer. Veloce provides the interface and playback controls. Spotify's separate client handles pairing, streaming, and audio output.
 
-[Download the Windows alpha](https://github.com/ak01a/Veloce/releases/tag/v0.1.0-alpha.3) · [Spotify Soloist documentation](https://developer.spotify.com/documentation/soloist)
+[Download the Windows alpha](https://github.com/ak01a/Veloce/releases/tag/v0.1.0-alpha.4) · [Spotify Soloist documentation](https://developer.spotify.com/documentation/soloist)
 
 ![Veloce alpha setup screen](docs/setup.png)
 
@@ -16,6 +16,14 @@ A native Rust library browser and controller that runs Spotify Soloist on your c
 4. On the same network, play a song in Spotify and select **Veloce** from the Connect device list. Once paired, paste a Spotify track, album, playlist, or episode link into Veloce and press **Play**.
 
 Veloce accepts Spotify URIs and standard `open.spotify.com` links, including localized links. The player offers play, pause, skip, seek, and volume controls. Available actions depend on Spotify's current playback state.
+
+## Remember setup on Windows
+
+Before starting a **new** session, check **Remember my key on this PC** to reuse your Soloist key, player path and choice of foreground or tray mode. This is off by default. Veloce saves the setup only after Soloist opens its local control connection. It does not import a key from an older running instance.
+
+On the next launch, Veloce connects to a running receiver first. Otherwise it unlocks the saved setup for your Windows user, checks the executable against its original SHA-256 and starts the selected mode. Opening Veloce does not automatically start a song or register a Windows login task. After a Soloist update, choose the new official executable and re-enter your key.
+
+Choose **Forget setup** on the Player screen to remove the encrypted record without interrupting playback. In tray mode, choose **Open Veloce** first. Run `Veloce.exe --setup` to skip automatic startup once. Forgetting does not revoke a key or clear Spotify's pairing data. Linux and macOS use session-only keys.
 
 ## Windows tray mode
 
@@ -42,6 +50,12 @@ The Web API worker uses [Authorization Code with PKCE](https://developer.spotify
 
 In the Spotify desktop app, open **Connect → Veloce → Change quality settings**. Select **Lossless** for Veloce and wait for the next track. Reopen **Connect → Veloce** to see the current **File quality**. Automatic excluded lossless in the tested session. Availability depends on the account and recording. Lossless can use up to 1 GB per hour.
 
+When Alpha 4 starts Soloist, it reads diagnostic output in memory and matches the stream to the current track URI. The player bar shows a codec and sample rate or bitrate during active playback. If you used **Start in tray**, open the tray menu to see the format. A second window attached to a running receiver has no access to its original diagnostic pipes. Missing or unrecognized information leaves the indicator blank. A blank indicator does not establish whether audio is lossy.
+
+![Player with simulated FLAC data](docs/quality.png)
+
+The preview uses example data. The indicator does not estimate bit depth, report your sound card's output format or guarantee bit-perfect playback.
+
 ## Alpha limits
 
 - Windows x64 is the runtime-tested platform. Cross-target checks are separate from native playback testing.
@@ -52,7 +66,7 @@ In the Spotify desktop app, open **Connect → Veloce → Change quality setting
 
 ## Privacy and lifecycle
 
-A new Soloist session requires your key. Attaching to an existing session does not. Veloce passes it to Soloist via its command line, which may be visible to other local processes. Do not share your key, process listings, or pairing data. The control socket uses a dynamically assigned loopback port without authentication. Never expose or forward it.
+Windows uses current-user DPAPI to encrypt the optional setup record under the Veloce data directory. Software running as the same user may be able to decrypt it. Veloce does not write raw diagnostic output to disk. Attaching to an existing session requires no key. Veloce passes the key to Soloist via its command line, which may be visible to other local processes. Do not share your key, process listings, or pairing data. The control socket uses a dynamically assigned loopback port without authentication. Never expose or forward it.
 
 **Stop Soloist** ends the managed player. Closing the window that started a foreground session also stops it. A tray-owned player continues until you stop it through its tray menu. Soloist may retain pairing data and a disk cache under the Veloce user data directory. The 100 MB cache setting limits disk use, not RAM. Stopping playback does not revoke pairing.
 

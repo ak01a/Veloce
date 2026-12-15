@@ -1,6 +1,9 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod browser;
 mod library;
+mod quality;
+#[cfg(windows)]
+mod setup;
 mod soloist;
 #[cfg(windows)]
 mod tray;
@@ -32,9 +35,12 @@ struct State {
     now: soloist::Now,
     exe: PathBuf,
     last: Option<Instant>,
+    #[cfg(windows)]
+    pending: Option<setup::Pending>,
 }
 impl State {
     fn clear(&mut self, ui: &App) {
+        ui.set_quality("".into());
         ui.set_playing(false);
         ui.set_song("Nothing playing".into());
         ui.set_detail("Spotify Soloist".into());
@@ -44,6 +50,10 @@ impl State {
     }
     fn stop(&mut self, ui: &App) {
         self.session = None;
+        #[cfg(windows)]
+        {
+            self.pending = None;
+        }
         self.last = None;
         self.now = Default::default();
         ui.set_online(false);
@@ -58,8 +68,23 @@ impl State {
         }
     }
     fn action(&mut self, ui: &App, cmd: &str) {
+        if ui.get_starting() {
+            return;
+        }
         ui.set_note("".into());
         match cmd {
+            #[cfg(windows)]
+            "forget" => {
+                self.pending = None;
+                match setup::forget() {
+                    Ok(()) => {
+                        ui.set_saved(false);
+                        ui.set_remember(false);
+                        ui.set_note("Saved setup removed. Current playback is unchanged.".into());
+                    }
+                    Err(e) => ui.set_note(e.into()),
+                }
+            }
             "binary" => {
                 if let Some(path) = pick_soloist() {
                     let path = PathBuf::from(path);
@@ -96,7 +121,7 @@ impl State {
                     ui.set_status("Connecting to the running player…".into());
                 }
             }
-            "launch" | "tray" => {
+            "launch" | "tray" | "restore" => {
                 if self.session.is_some() || ui.get_starting() {
                     return;
                 }
@@ -104,7 +129,26 @@ impl State {
                     self.action(ui, "attach");
                     return;
                 }
-                if !self.exe.is_file() || ui.get_key().trim().is_empty() {
+                let manual = || (ui.get_key().trim().to_owned(), cmd == "tray");
+                #[cfg(windows)]
+                let (key, tray_mode) = if cmd == "restore" {
+                    match setup::load() {
+                        Ok((exe, key, tray)) => {
+                            self.exe = exe;
+                            ui.set_binary("Soloist selected".into());
+                            (key, tray)
+                        }
+                        Err(e) => {
+                            ui.set_note(e.into());
+                            return;
+                        }
+                    }
+                } else {
+                    manual()
+                };
+                #[cfg(not(windows))]
+                let (key, _) = manual();
+                if !self.exe.is_file() || key.is_empty() {
                     ui.set_note(
                         "Choose Spotify’s Soloist executable and enter your personal API key."
                             .into(),
@@ -112,10 +156,20 @@ impl State {
                     return;
                 }
                 self.stop(ui);
-                let key = ui.get_key().trim().to_owned();
+                #[cfg(windows)]
+                if cmd != "restore" && ui.get_remember() {
+                    match setup::Pending::prepare(&self.exe, &key, tray_mode) {
+                        Ok(data) => self.pending = Some(data),
+                        Err(e) => {
+                            ui.set_note(e.into());
+                            return;
+                        }
+                    }
+                }
                 ui.set_key("".into());
                 #[cfg(windows)]
-                if cmd == "tray" {
+                if tray_mode {
+                    let pending = self.pending.take();
                     ui.set_starting(true);
                     ui.set_note("Starting Soloist in the Windows tray…".into());
                     let weak = ui.as_weak();
@@ -127,6 +181,16 @@ impl State {
                             match result {
                                 Err(e) => app.set_note(e.into()),
                                 Ok(()) => {
+                                    if let Some(p) = pending {
+                                        if p.save().is_err() {
+                                            app.invoke_action("attach".into());
+                                            app.set_note(
+                                                "Tray started, but setup could not be saved."
+                                                    .into(),
+                                            );
+                                            return;
+                                        }
+                                    }
                                     let _ = slint::quit_event_loop();
                                 }
                             }
@@ -190,6 +254,15 @@ impl State {
                     self.stop(ui);
                     return;
                 }
+                #[cfg(windows)]
+                if v["type"] == "ready" {
+                    if let Some(p) = self.pending.take() {
+                        match p.save() {
+                            Ok(()) => ui.set_saved(true),
+                            Err(e) => ui.set_note(e.into()),
+                        }
+                    }
+                }
                 self.now.update(&v);
                 if let Some(e) = self.now.error.take() {
                     ui.set_note(e.into());
@@ -215,6 +288,10 @@ impl State {
                 if let Some(vol) = self.now.volume.take() {
                     ui.set_volume(vol);
                 }
+            }
+            s.formats.update(&mut self.now);
+            if ui.get_quality().as_str() != self.now.quality() {
+                ui.set_quality(self.now.quality().into());
             }
             (self.now.position, self.now.length)
         } else {
@@ -328,10 +405,36 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     #[cfg(not(feature = "smoke"))]
-    ui.invoke_action("attach".into());
+    {
+        ui.invoke_action("attach".into());
+        #[cfg(windows)]
+        {
+            ui.set_saved(setup::file().is_file());
+            if !ui.get_running()
+                && ui.get_saved()
+                && !std::env::args_os().skip(1).any(|s| s == "--setup")
+            {
+                ui.invoke_action("restore".into());
+            }
+        }
+    }
     #[cfg(feature = "smoke")]
     {
         let base = match std::env::args().nth(1).as_deref() {
+            Some("quality") => {
+                ui.set_saved(true);
+                ui.set_running(true);
+                ui.set_online(true);
+                ui.set_playing(true);
+                ui.set_status("Veloce is the active device".into());
+                ui.set_song("Example track".into());
+                ui.set_detail("Example artist".into());
+                ui.set_elapsed("1:12".into());
+                ui.set_duration("3:00".into());
+                ui.set_progress(0.4);
+                ui.set_quality("Lossless · FLAC · 44.1 kHz".into());
+                "quality"
+            }
             Some("login") => {
                 ui.set_library(true);
                 "login"

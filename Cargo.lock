@@ -4186,7 +4186,7 @@ dependencies = [
 
 [[package]]
 name = "veloce"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "base64",
  "directories",
