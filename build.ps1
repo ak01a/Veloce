@@ -1,4 +1,4 @@
-param([switch]$Smoke)
+param([switch]$Smoke,[string]$OutputFile='Veloce.exe')
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -17,7 +17,7 @@ try {
         if ($Smoke) { $features = @('--features','smoke') }
         cargo rustc --release --locked -j 4 @features -- @link
         if ($LASTEXITCODE) { throw 'Compilation failed' }
-        $messages = cargo rustc --release --locked --tests --message-format=json -j 4 -- @link
+        $messages = cargo rustc --release --locked --tests --message-format=json-render-diagnostics -j 4 -- @link
         if ($LASTEXITCODE) { throw 'Tests failed to compile' }
         $test = $messages | ConvertFrom-Json | Where-Object executable | Select-Object -Last 1 -ExpandProperty executable
         & $test
@@ -27,5 +27,5 @@ try {
         cargo test --release --locked -j 4
     }
     if ($LASTEXITCODE) { throw 'Tests failed' }
-    if (-not $Smoke) { Copy-Item -LiteralPath 'target\release\veloce.exe' -Destination 'Veloce.exe' -Force }
+    if (-not $Smoke) { Copy-Item -LiteralPath 'target\release\veloce.exe' -Destination $OutputFile -Force }
 } finally { Pop-Location }

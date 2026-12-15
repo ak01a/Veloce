@@ -1,4 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+mod browser;
+mod library;
 mod soloist;
 #[path = "../ui/window.rs"]
 mod window;
@@ -7,7 +9,6 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use std::{
     cell::RefCell,
     path::PathBuf,
-    process::Command,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -57,9 +58,7 @@ impl State {
         ui.set_note("".into());
         match cmd {
             "binary" => {
-                if let Some(path) =
-                    tinyfiledialogs::open_file_dialog("Choose Spotify Soloist", "", None)
-                {
+                if let Some(path) = pick_soloist() {
                     let path = PathBuf::from(path);
                     if path
                         .file_stem()
@@ -73,19 +72,14 @@ impl State {
                     }
                 }
             }
-            "docs" => {
-                #[cfg(windows)]
-                let mut open = Command::new("explorer.exe");
-                #[cfg(target_os = "macos")]
-                let mut open = Command::new("open");
-                #[cfg(target_os = "linux")]
-                let mut open = Command::new("xdg-open");
-                if open
-                    .arg("https://developer.spotify.com/documentation/soloist")
-                    .spawn()
-                    .is_err()
-                {
-                    ui.set_note("Visit developer.spotify.com/documentation/soloist".into());
+            "docs" | "dashboard" => {
+                let page = if cmd == "docs" {
+                    "https://developer.spotify.com/documentation/soloist"
+                } else {
+                    "https://developer.spotify.com/dashboard"
+                };
+                if let Err(e) = library::open_browser(page) {
+                    ui.set_note(e.into())
                 }
             }
             "launch" => {
@@ -108,6 +102,9 @@ impl State {
                 ));
             }
             "stop" => self.stop(ui),
+            "offline" => {
+                ui.set_note("Start Soloist, then press Play to play the selected item.".into())
+            }
             "uri" => {
                 if let Some(uri) = soloist::uri(ui.get_uri().as_str()) {
                     self.send(json!({"command":"play","uri":uri}));
@@ -189,8 +186,62 @@ impl State {
         ui.set_duration(clock(length));
     }
 }
+fn pick_soloist() -> Option<String> {
+    #[cfg(windows)]
+    {
+        // Windows shell extensions can stay resident for the whole process.
+        // Isolate the chooser so their memory is released before Soloist starts.
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new(std::env::current_exe().ok()?)
+            .arg("--choose-player")
+            .creation_flags(0x08000000)
+            .output()
+            .ok()?;
+        let path = String::from_utf8(out.stdout).ok()?;
+        (out.status.success() && !path.is_empty()).then_some(path)
+    }
+    #[cfg(not(windows))]
+    {
+        #[cfg(target_os = "macos")]
+        let out = std::process::Command::new("osascript")
+            .args([
+                "-e",
+                "POSIX path of (choose file with prompt \"Choose Spotify Soloist\")",
+            ])
+            .output()
+            .ok()?;
+        #[cfg(target_os = "linux")]
+        let out = std::process::Command::new("zenity")
+            .args(["--file-selection", "--title=Choose Spotify Soloist"])
+            .output()
+            .or_else(|_| {
+                std::process::Command::new("kdialog")
+                    .arg("--getopenfilename")
+                    .output()
+            })
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+    }
+}
 fn main() -> Result<(), slint::PlatformError> {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--choose-player")) {
+        use std::io::Write;
+        if let Some(path) = tinyfiledialogs::open_file_dialog("Choose Spotify Soloist", "", None) {
+            let _ = std::io::stdout().write_all(path.as_bytes());
+        }
+        return Ok(());
+    }
     let ui = App::new()?;
+    let browser = RefCell::new(browser::Browser::default());
+    let weak = ui.as_weak();
+    ui.on_browse(move |action| {
+        if let Some(app) = weak.upgrade() {
+            browser.borrow_mut().navigate(&app, action.as_str());
+        }
+    });
     let state = Rc::new(RefCell::new(State::default()));
     let timer = Rc::new(Timer::default());
     let weak = ui.as_weak();
@@ -226,11 +277,34 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     #[cfg(feature = "smoke")]
     {
+        let base = match std::env::args().nth(1).as_deref() {
+            Some("login") => {
+                ui.set_library(true);
+                "login"
+            }
+            Some("library") => {
+                ui.set_library(true);
+                ui.set_signed_in(true);
+                ui.set_section("playlists".into());
+                let items = (1..=10)
+                    .map(|i| window::Song {
+                        title: format!("Example playlist {i}").into(),
+                        detail: "playlist   Sample library".into(),
+                        uri: "".into(),
+                        playlist: true,
+                    })
+                    .collect::<Vec<_>>();
+                ui.set_more(true);
+                ui.set_rows(slint::ModelRc::new(slint::VecModel::from(items)));
+                "library"
+            }
+            _ => "setup",
+        };
+        std::fs::create_dir_all(".tools").unwrap();
         let app = ui.as_weak();
         Timer::single_shot(Duration::from_secs(5), move || {
             let ui = app.unwrap();
             let image = ui.window().take_snapshot().unwrap();
-            let base = "setup";
             let mut data = format!("P6\n{} {}\n255\n", image.width(), image.height()).into_bytes();
             for pixel in image.as_bytes().chunks_exact(4) {
                 data.extend_from_slice(&pixel[..3]);

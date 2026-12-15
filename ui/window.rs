@@ -1,4 +1,6 @@
 slint::slint! {
+import { ListView } from "std-widgets.slint";
+export struct Song {title:string,detail:string,uri:string,playlist:bool}
 
 component Action inherits Rectangle {
     in property <string> label;
@@ -50,8 +52,8 @@ component Symbol inherits Rectangle {
     a := TouchArea { mouse-cursor: pointer; clicked => {root.tap();} }
 }
 export component App inherits Window {
-    title: "Veloce"; background: #101114;
-    preferred-width: 980px; preferred-height: 640px; min-width: 780px; min-height: 550px;
+    title: "Veloce"; icon: @image-url("app-icon.png"); background: #101114;
+    preferred-width: 810px; preferred-height: 570px; min-width: 740px; min-height: 540px;
     default-font-size: 14px;
     in property <string> song: "Nothing playing";
     in property <string> detail: "Spotify Soloist";
@@ -67,20 +69,68 @@ export component App inherits Window {
     in property <string> binary;
     in-out property <string> key;
     in-out property <string> uri;
+    in-out property <bool> library;
+    in-out property <string> client;
+    in-out property <string> search;
+    in-out property <string> collection;
+    in property <[Song]> rows;
+    in property <bool> signed-in;
+    in property <bool> busy;
+    in property <string> message;
+    in property <string> section;
+    in property <int> page: 1;
+    in property <bool> more;
+    callback browse(string);
     callback action(string);
     callback adjust(bool,float);
     Rectangle {
         y: 0px; height: parent.height - 102px;
         main := Rectangle {
             HorizontalLayout { x: 36px; y: 26px; height: 34px; spacing: 10px; alignment: start;
-                Rectangle { width: 34px; border-radius: 10px; background: #b9ef64;
-                    Image { source: @image-url("flash.svg"); width: 21px; height: 21px; colorize: #111511; }
+                Rectangle { width: 40px; height: 34px;
+                    Image { source: @image-url("app-icon.png"); width: 44px; height: 44px; }
                 }
                 Text { height: 34px; vertical-alignment: center; text: "Veloce"; color: #fbfbfc; font-size: 23px; font-weight: 700; }
                 Text { height: 34px; vertical-alignment: center; text: "ALPHA"; color: #b9ef64; font-size: 11px; font-weight: 600; letter-spacing: 1.5px; }
             }
             Text { y: 26px; height: 34px; vertical-alignment: center; x: parent.width - self.width - 36px; text: root.online ? "Soloist connected" : root.running ? "Connecting" : "Soloist offline"; color: root.online ? #b9ef64 : #abb2bd; font-size: 13px; }
-            if !root.running: Rectangle {
+            Action { x: 224px; y: 23px; width: 136px; label: root.library ? "Player" : "Your library"; tapped => {root.library = !root.library;} }
+            if root.library && !root.signed-in: VerticalLayout { x: 36px; y: 83px; height: parent.height - 132px; width: parent.width - 72px; spacing: 15px; alignment: center;
+                Text { text: "Connect your library"; color: white; font-size: 25px; font-weight: 600; }
+                Text { text: "Use a Spotify Web API app with this redirect URI. Your client ID is separate from your Soloist key."; color: #b8bfc2; wrap: word-wrap; }
+                Text { text: "http://127.0.0.1:43871/callback"; color: #b9ef64; }
+                HorizontalLayout { height: 40px; spacing: 9px;
+                    Action { width: 156px; label: "Open dashboard"; tapped => {root.action("dashboard");} }
+                    Field { horizontal-stretch: 1; hint: "Web API client ID"; value <=> root.client; submit => {root.browse("login");} }
+                    Action { width: 112px; label: "Sign in"; primary: true; tapped => {root.browse("login");} }
+                }
+                Text { text: root.message; color: #e2cc99; wrap: word-wrap; }
+            }
+            if root.library && root.signed-in: Rectangle { x: 30px; width: parent.width - 60px; y: 80px; height: parent.height - 128px;
+                HorizontalLayout { y: 0px; height: 40px; spacing: 7px;
+                    Action { label: "Liked"; primary: root.section=="liked"; tapped => {root.browse("liked");} }
+                    Action { label: "Albums"; primary: root.section=="albums"; tapped => {root.browse("albums");} }
+                    Action { label: "Playlists"; primary: root.section=="playlists"; tapped => {root.browse("playlists");} }
+                    Field { horizontal-stretch: 1; hint: "Search Spotify"; value <=> root.search; submit => {root.browse("search");} }
+                    Action { label: "Search"; primary: root.section=="search"; tapped => {root.browse("search");} }
+                    Action { label: "Sign out"; tapped => {root.browse("logout");} }
+                }
+                Text { color: #cbd0d6; text: root.message; wrap: word-wrap; horizontal-alignment: center; }
+                ListView { y: 48px; height: parent.height - 97px;
+                    for row in root.rows: Rectangle { height: 46px; background: #181b1f; border-width: 1px; border-color: #101114; border-radius: 8px;
+                        Text { x: 13px; width: parent.width * 0.45; text: row.title; overflow: elide; color: white; }
+                        Text { x: parent.width * 0.48; width: parent.width * 0.29; text: row.detail; overflow: elide; color: #a9b0bb; font-size: 12px; }
+                        if row.playlist: Action { x: parent.width - 151px; width: 71px; label: "Open"; tapped => {root.collection = row.uri;root.browse("collection");} }
+                        Action { x: parent.width - 74px; width: 69px; label: "Play"; tapped => {root.uri=row.uri; if root.online {root.action("uri");} else {root.library=false;root.action("offline");}} }
+                    }
+                }
+                HorizontalLayout { y: parent.height - 41px; height: 40px; spacing: 15px; alignment: center;
+                    if root.page > 1: Action { label:"Previous"; tapped => {root.browse("back");} }
+                    Text { color: #abb2bd; text: (root.section=="collection" ? "Playlist   /   " : "")+"Page "+root.page; height: 40px; vertical-alignment: center; }
+                    if root.more: Action { label:"Next"; tapped => {root.browse("next");} }
+                }
+            }
+            if !root.library && !root.running: Rectangle {
                 x: 36px; y: 84px; width: parent.width - 72px; height: parent.height - 137px;
                 Rectangle { y: 0px; width: parent.width; height: 39%; background: #1c2020; border-radius: 16px; clip: true;
                     Image { source: @image-url("vinyl.svg"); width: parent.width * 0.42; height: parent.height * 0.95; x: parent.width - self.width - 10px; image-fit: contain; }
@@ -99,7 +149,7 @@ export component App inherits Window {
                     Text { text: "Key used for this session only. It can be visible to local process inspectors."; color: #a0a3ab; wrap: word-wrap; font-size: 12px; }
                 }
             }
-            if root.running: VerticalLayout { x: 36px; width: parent.width - 72px; spacing: 16px; alignment: center;
+            if !root.library && root.running: VerticalLayout { x: 36px; width: parent.width - 72px; spacing: 16px; alignment: center;
                 Text { text: root.status; color: #b9ef64; font-size: 22px; font-weight: 600; wrap: word-wrap; }
                 Text { text: "In Spotify, select Veloce from the device list. You can also paste a Spotify track, album or playlist link here after pairing."; color: #bec2ca; wrap: word-wrap; }
                 HorizontalLayout { height: 40px; spacing: 10px;

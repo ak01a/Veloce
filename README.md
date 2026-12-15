@@ -1,10 +1,10 @@
 # Veloce
 
-**v0.1.0-alpha.1 · Windows x64 pre-release**
+**v0.1.0-alpha.2 · Windows x64 pre-release**
 
-A native Rust controller that runs Spotify Soloist on your computer. Veloce provides the interface and playback controls. Spotify's separate client handles pairing, streaming, and audio output.
+A native Rust library browser and controller that runs Spotify Soloist on your computer. Veloce provides the interface and playback controls. Spotify's separate client handles pairing, streaming, and audio output.
 
-[Download the Windows alpha](https://github.com/ak01a/Veloce/releases/tag/v0.1.0-alpha.1) · [Spotify Soloist documentation](https://developer.spotify.com/documentation/soloist)
+[Download the Windows alpha](https://github.com/ak01a/Veloce/releases/tag/v0.1.0-alpha.2) · [Spotify Soloist documentation](https://developer.spotify.com/documentation/soloist)
 
 ![Veloce alpha setup screen](docs/setup.png)
 
@@ -17,12 +17,29 @@ A native Rust controller that runs Spotify Soloist on your computer. Veloce prov
 
 Veloce accepts Spotify URIs and standard `open.spotify.com` links, including localized links. The player offers play, pause, skip, seek, and volume controls. Available actions depend on Spotify's current playback state.
 
+## Library, search and playlists
+
+**Your library** is optional. It uses Spotify Web API authorization independently of the Soloist key. You can browse without starting playback.
+
+1. In the [Spotify developer dashboard](https://developer.spotify.com/dashboard), create or select a Web API app. Register the exact redirect URI `http://127.0.0.1:43871/callback`.
+2. Open **Your library**, paste the app's client ID (never its secret), then select **Sign in**. Approve read access in Spotify's browser page. Keep Veloce open until it finishes.
+3. Choose **Liked**, **Albums** or **Playlists**. Select **Open** next to a playlist for its tracks. Use **Search** for tracks, albums and playlists. Select **Play** to send a result to the paired Soloist device.
+4. Use **Sign out** to discard the in-memory Web API session. Soloist pairing remains separate.
+
+The Web API worker uses [Authorization Code with PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow), a loopback callback, and the machine's curl executable for HTTPS. Tokens are passed via stdin and kept out of command-line arguments. The client requests `user-library-read`, `playlist-read-private` and `playlist-read-collaborative`. Only one page of search results or library metadata is retained. Playlist editing is outside this read-only release. Spotify may restrict specific playlists or apps. See [Get Playlist Items](https://developer.spotify.com/documentation/web-api/reference/get-playlists-items).
+
+![Playlist browser preview with example data](docs/library.png)
+
+## Checking lossless playback
+
+In the Spotify desktop app, open **Connect → Veloce → Change quality settings**. Select **Lossless** for Veloce and wait for the next track. Reopen **Connect → Veloce** to see the current **File quality**. Automatic excluded lossless in the tested session. Availability depends on the account and recording. Lossless can use up to 1 GB per hour.
+
 ## Alpha limits
 
-- Only Windows x64 has been built and smoke-tested. Linux and macOS remain unverified.
-- Automated tests cover link parsing, playback state, and a simulated local WebSocket session. Real Premium pairing and delivered audio quality have not been verified.
-- The [Soloist API](https://developer.spotify.com/documentation/soloist/reference/websocket-api) does not expose the delivered codec. Veloce does not force or certify lossless playback.
-- No Spotify library browser, local file player, or built-in streaming fallback. Soloist is required for playback and is downloaded separately.
+- Windows x64 is the runtime-tested platform. Cross-target checks are separate from native playback testing.
+- Live Spotify Connect playback was verified on Windows. Spotify displayed Lossless 16-bit FLAC at 44.1 kHz for the Veloce receiver. The [Soloist WebSocket API](https://developer.spotify.com/documentation/soloist/reference/websocket-api) does not expose that format. Veloce does not claim bit-perfect output.
+- Sign-in, saved library data and search have automated coverage using fixtures. A successful Web API session requires a separate Spotify app registration.
+- No local file player or streaming fallback. Spotify Soloist is downloaded separately. The combined 50 MB RAM target remains unmet.
 - If pairing fails, check that both devices are on the same network and using the same account. Spotify's Soloist builds expire after 90 days. Replace expired builds with a fresh official download.
 
 ## Privacy and lifecycle
@@ -39,6 +56,8 @@ Use a current stable Rust toolchain with a native C linker. On Windows, the stan
 cargo build --release --locked
 cargo test --release --locked
 ```
+
+Linux requires a desktop with Zenity or KDialog for file selection, xdg-open and curl. macOS uses osascript, open and curl. On Windows, use the system curl.exe.
 
 For the original Windows GNU development environment, use `.\build.ps1`. It selects the project-local tools when installed and copies a successful build to `Veloce.exe`. The development tools are excluded from Git. See [development notes](DEVELOPMENT.md) for the tested versions and measurements.
 

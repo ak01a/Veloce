@@ -1,6 +1,6 @@
 [package]
 name = "veloce"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2024"
 
 [features]
@@ -10,8 +10,15 @@ smoke = []
 slint = { version = "=1.14.1", default-features = false, features = ["std","backend-winit","renderer-software","compat-1-2"] }
 serde_json = "1"
 tungstenite = "0.28"
-tinyfiledialogs = { version = "3.9", default-features = false }
 directories = "6"
+base64 = "0.22"
+sha2 = "0.10"
+getrandom = "0.3"
+url = "2.5"
+
+[target.'cfg(windows)'.dependencies]
+tinyfiledialogs = { version = "3.9", default-features = false }
+
 
 [profile.release]
 opt-level = 2

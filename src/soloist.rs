@@ -236,6 +236,41 @@ fn control(stream: TcpStream, rx: Receiver<Value>, tx: &Sender<Value>) -> Result
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires an active, paired Veloce Soloist session"]
+    fn live_playback() {
+        let dir = crate::home().join("soloist");
+        let port: u16 = fs::read_to_string(dir.join("ws.port"))
+            .expect("Start Veloce and Soloist first")
+            .trim()
+            .parse()
+            .unwrap();
+        let stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
+        let (out, rx) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
+        let worker = thread::spawn(move || control(stream, rx, &tx));
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut now = Now::default();
+        let mut active = false;
+        while Instant::now() < deadline {
+            let Ok(v) = events.recv_timeout(Duration::from_millis(400)) else {
+                continue;
+            };
+            if let Some(a) = v["is_active"].as_bool() {
+                active = a;
+            }
+            now.update(&v);
+            if now.online && now.playing && active && !now.name.is_empty() {
+                break;
+            }
+        }
+        let _ = out.send(Value::Null);
+        worker.join().unwrap().unwrap();
+        assert!(
+            now.online && now.playing && active && !now.name.is_empty(),
+            "Expected active playback on the paired Veloce device"
+        );
+    }
+    #[test]
     fn local_websocket_roundtrip() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
